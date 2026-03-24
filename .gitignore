@@ -1,0 +1,18 @@
+# Compiled output
+*.class
+*.jar
+*.war
+*.ear
+
+# Build directories
+out/
+build/
+target/
+
+# IntelliJ IDEA
+.idea/
+*.iml
+
+# OS
+.DS_Store
+Thumbs.db
