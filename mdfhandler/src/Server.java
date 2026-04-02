@@ -1,5 +1,6 @@
 import java.io.*;
 import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.nio.*;
 import java.nio.channels.*;
 import java.util.*;
@@ -8,6 +9,7 @@ class ClientObject {
 
     int clientId = -1; // set after first message
     ByteBuffer buffer;
+    Queue<ByteBuffer> writeQueue = new ArrayDeque<>();
 
     long lastSeq = -1;
 
@@ -16,7 +18,12 @@ class ClientObject {
     }
 }
 
-public class server {
+class client{
+    ClientObject co;
+    SocketChannel channel;
+}
+
+public class Server {
 
     // ===== stats =====
     static long lostMessages = 0;
@@ -25,6 +32,11 @@ public class server {
 
     static long startTime = System.nanoTime();
     static long lastReport = System.nanoTime();
+
+    static MatchingEngine engine = new MatchingEngine();
+
+
+    static List<client> clients;
 
     public static void main(String args[]) throws IOException {
 
@@ -54,6 +66,20 @@ public class server {
                 if (key.isReadable()) {
                     answerBack(key);
                 }
+
+                if (key.isWritable()) {
+                    SocketChannel channel = (SocketChannel) key.channel();
+                    ClientObject co = (ClientObject) key.attachment();
+
+                    ByteBuffer buffer = co.writeQueue.peek();
+
+                    channel.write(buffer);
+
+
+                    if(!buffer.hasRemaining()){
+                        co.writeQueue.poll();
+                    }
+                }
             }
         }
     }
@@ -61,15 +87,21 @@ public class server {
     private static void register(Selector selector, ServerSocketChannel serverSocket)
             throws IOException {
 
-        SocketChannel client = serverSocket.accept();
-        if (client == null) return;
+        SocketChannel socket = serverSocket.accept();
+        if (socket == null) return;
 
-        client.configureBlocking(false);
+        socket.configureBlocking(false);
 
         ByteBuffer buffer = ByteBuffer.allocate(256);
         ClientObject co = new ClientObject(buffer);
 
-        client.register(selector, SelectionKey.OP_READ, co);
+        client c = new client();
+        c.co = co;
+        c.channel = socket;
+
+        clients.add(c);
+
+        socket.register(selector, SelectionKey.OP_READ, co);
 
         System.out.println("New connection accepted");
     }
@@ -112,26 +144,34 @@ public class server {
             System.out.println("Registered clientId: " + clientId);
         }
 
-        byte[] payload = new byte[length - 24];
-        buffer.get(payload);
+        long orderId = buffer.getLong();
+        byte sideByte = buffer.get();
 
-        String msg = new String(payload);
+        Side side = (sideByte == 1) ? Side.BUY : Side.SELL;
 
-        System.out.println("client " + object.clientId + " : " + msg);
+        double price = buffer.getDouble();
+        int qty = buffer.getInt();
 
-        // ===== latency =====
-        long now = System.nanoTime();
-        long latency = now - timestamp;
+        Order o = new Order(orderId, side, price, qty);
 
-        totalLatency += latency;
-        totalMessages++;
+        engine.process(o);
 
-        // ===== loss detection (per client) =====
-        if (object.lastSeq != -1 && seq != object.lastSeq + 1) {
-            lostMessages += (seq - object.lastSeq - 1);
+        ByteBuffer msg = engine.marketUpdate();
+
+        for(client c : clients){
+            c.co.writeQueue.add(msg.duplicate());
+            key.interestOps(key.interestOps() | SelectionKey.OP_WRITE);
         }
 
-        object.lastSeq = seq;
+        System.out.println(
+                "client " + clientId +
+                        " orderId=" + orderId +
+                        " side=" + side +
+                        " price=" + price +
+                        " qty=" + qty
+        );
+
+
 
         // ===== reply =====
         buffer.clear();
@@ -143,23 +183,6 @@ public class server {
 
         client.write(buffer);
 
-        // ===== periodic stats =====
-        long current = System.nanoTime();
 
-        if ((current - lastReport) > 2_000_000_000L) {
-
-            double seconds = (current - startTime) / 1e9;
-            double throughput = totalMessages / seconds;
-            double avgLatency = (totalLatency / (double) totalMessages) / 1000.0;
-
-            System.out.println("\n===== FEED STATS =====");
-            System.out.printf("messages received : %d\n", totalMessages);
-            System.out.printf("messages lost     : %d\n", lostMessages);
-            System.out.printf("throughput msg/s  : %.2f\n", throughput);
-            System.out.printf("avg latency (us)  : %.2f\n", avgLatency);
-            System.out.println("======================\n");
-
-            lastReport = current;
-        }
     }
 }
