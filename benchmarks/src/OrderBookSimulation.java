@@ -7,7 +7,7 @@ public class OrderBookSimulation {
 
         while (true) {
 
-            Order o = generator.generate();
+            Order o = generator.generate(0);
 
             engine.process(o);
 

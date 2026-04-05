@@ -1,35 +1,31 @@
 import java.util.Map;
-
 import static java.lang.Integer.min;
 
 public class MatchingEngine {
 
     OrderBook book = new OrderBook();
 
+    public Order process(Order incoming){
 
-    public void process(Order incoming){
-
-        if(incoming.side == Side.BUY){
+        if(incoming.side == Side.BUY)
             matchBuy(incoming);
-        }
-        else{
+        else
             matchSell(incoming);
-        }
 
-        if(incoming.qty > 0){
+        if(incoming.qty > 0)
             book.addToBook(incoming);
-        }
 
+        return incoming;
     }
 
+    void matchBuy(Order o){
 
-    void matchBuy(Order o) {
+        while(o.qty > 0 && !book.asks.isEmpty()){
 
-        while (o.qty > 0 && !book.asks.isEmpty()) {
+            Map.Entry<Double, PriceLevel> best =
+                    book.asks.firstEntry();
 
-            Map.Entry<Double, PriceLevel> best = book.asks.firstEntry();
-
-            if (o.price < best.getKey())
+            if(o.price < best.getKey())
                 break;
 
             PriceLevel level = best.getValue();
@@ -40,23 +36,18 @@ public class MatchingEngine {
             o.qty -= traded;
             sell.qty -= traded;
 
-
-            book.trades.add(new Trade(
-                            o.orderId,
-                            sell.orderId,
-                            best.getKey(),
-                            traded
-                    )
+            book.trades.add(
+                    new Trade(o.orderId, sell.orderId,
+                            best.getKey(), traded)
             );
 
             level.totalQty -= traded;
 
-            if (sell.qty == 0)
+            if(sell.qty == 0)
                 book.removeOrder(sell);
 
-            if (level.head == null) {
+            if(level.head == null)
                 book.asks.remove(best.getKey());
-            }
         }
     }
 
@@ -64,7 +55,8 @@ public class MatchingEngine {
 
         while(o.qty > 0 && !book.bids.isEmpty()){
 
-            Map.Entry<Double, PriceLevel> best = book.bids.firstEntry();
+            Map.Entry<Double, PriceLevel> best =
+                    book.bids.firstEntry();
 
             if(o.price > best.getKey())
                 break;
@@ -77,13 +69,9 @@ public class MatchingEngine {
             o.qty -= traded;
             buy.qty -= traded;
 
-
-            book.trades.add( new Trade(
-                            o.orderId,
-                            buy.orderId,
-                            best.getKey(),
-                            traded
-                    )
+            book.trades.add(
+                    new Trade(o.orderId, buy.orderId,
+                            best.getKey(), traded)
             );
 
             level.totalQty -= traded;
@@ -91,12 +79,8 @@ public class MatchingEngine {
             if(buy.qty == 0)
                 book.removeOrder(buy);
 
-            if(level.head == null){
+            if(level.head == null)
                 book.bids.remove(best.getKey());
-            }
         }
     }
-
-
-
 }

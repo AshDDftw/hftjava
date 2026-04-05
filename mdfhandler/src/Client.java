@@ -2,57 +2,55 @@ import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.ByteBuffer;
 import java.nio.channels.SocketChannel;
-import java.util.Timer;
 
 public class Client {
 
-    public SocketChannel client;
-    public ByteBuffer buffer;
+    SocketChannel client;
+    ByteBuffer buffer;
 
-    public int clientId;
-    int sequence = 0;
+    int clientId;
+    long sequence = 0;
 
+    MockOrderGenerator generator =
+            new MockOrderGenerator();
 
-    MockOrderGenerator generator = new MockOrderGenerator();
-    Timer t = new Timer();
+    StrategyEngine strategy =
+            new StrategyEngine();
 
-    public Client(int clientId) {
+    public Client(int id){
 
-        this.clientId = clientId;
+        this.clientId = id;
 
         try {
-            this.client = SocketChannel.open(new InetSocketAddress("localhost", 8080));
-            this.client.configureBlocking(false);
-            this.buffer = ByteBuffer.allocate(256);
 
-        } catch (IOException e) {
+            client = SocketChannel.open(
+                    new InetSocketAddress("localhost",8080));
+
+            client.configureBlocking(false);
+
+            buffer = ByteBuffer.allocate(256);
+
+        }catch(Exception e){
             throw new RuntimeException(e);
         }
     }
 
-    public void sendMessage() {
 
+    public void sendMessage(){
 
+        Order o = generator.generate(2);
 
-
-        Order o = generator.generate();
-
-        String payload = "Order " + sequence + " from " + clientId;
-        byte[] data = (o + payload).getBytes();
-
-        int length = 4 + 8 + 8 + data.length;
-
-        try {
+        try{
 
             buffer.clear();
 
-            buffer.putInt(length);
+            buffer.putInt(0);
             buffer.putInt(clientId);
             buffer.putLong(sequence);
             buffer.putLong(System.nanoTime());
-//            buffer.put(data);
+
             buffer.putLong(o.orderId);
-            buffer.put(o.side == Side.BUY ? (byte)1 : (byte)0);
+            buffer.put(o.side==Side.BUY?(byte)1:(byte)0);
             buffer.putDouble(o.price);
             buffer.putInt(o.qty);
 
@@ -62,29 +60,50 @@ public class Client {
 
             sequence++;
 
-        } catch (IOException e) {
-            System.out.println(e);
+        }catch(IOException e){
+            e.printStackTrace();
         }
     }
 
-    public boolean receiveMessage() {
 
-        try {
+    public boolean receiveMessage(){
+
+        try{
 
             buffer.clear();
 
             int r = client.read(buffer);
 
-            if (r == -1) return false;
+            if(r <= 0) return false;
 
-            if (r > 0) {
-                System.out.println(new String(buffer.array(), 0, r));
+            buffer.flip();
+
+            int type = buffer.getInt();
+
+            if(type == 0){
+
+                long ts = buffer.getLong();
+                long orderId = buffer.getLong();
+                byte side = buffer.get();
+                double price = buffer.getDouble();
+                int qty = buffer.getInt();
+
+                Order update = new Order(
+                        orderId,
+                        side==1?Side.BUY:Side.SELL,
+                        price,
+                        qty
+                );
+
+                strategy.onUpdate(update);
+
+//                return true;
             }
 
-            return true;
+        }catch(Exception e){
+            e.printStackTrace();
 
-        } catch (IOException e) {
-            return false;
         }
+        return true;
     }
 }

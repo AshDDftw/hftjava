@@ -1,91 +1,64 @@
-import com.sun.source.tree.Tree;
-
 import java.util.*;
 
 public class OrderBook {
 
     TreeMap<Double, PriceLevel> bids = new TreeMap<>(Collections.reverseOrder());
-
-    TreeMap<Double, PriceLevel> asks= new TreeMap<>();
+    TreeMap<Double, PriceLevel> asks = new TreeMap<>();
 
     HashMap<Long, Order> orderBook = new HashMap<>();
 
     ArrayList<Trade> trades = new ArrayList<>();
 
+
     PriceLevel bestBid(){
+        if(bids.isEmpty()) return null;
         return bids.firstEntry().getValue();
     }
 
     PriceLevel bestAsk(){
+        if(asks.isEmpty()) return null;
         return asks.firstEntry().getValue();
-
-//        PriceLevel level = asks.get(o.price);
-//
-//        if(level == null){
-//            level = new PriceLevel();
-//            asks.put(o.price, level);
-//        }
-//            level.addOrder(o);
-//
-//        return level;
     }
 
-    boolean orderExists(Order o){
 
-        PriceLevel level = asks.get(o.price);
+    void addToBook(Order o){
 
-        if(level == null){
-            return false;
-        }
-        return true;
-    }
+        TreeMap<Double, PriceLevel> book =
+                o.side == Side.BUY ? bids : asks;
 
-     void addToBook(Order o){
-
-        TreeMap<Double, PriceLevel> book = o.side == Side.BUY ? bids : asks;
-
-        PriceLevel level  = book.get(o.price);
-
+        PriceLevel level = book.get(o.price);
 
         if(level == null){
-
             level = new PriceLevel(o.price);
-//            level.addOrder(o);
             book.put(o.price, level);
         }
-//        asks.put(o.price, level);
-        orderBook.put(o.orderId, o);
+
         level.addOrder(o);
+        orderBook.put(o.orderId, o);
     }
 
-     void removeOrder(Order o){
+
+    void removeOrder(Order o){
 
         PriceLevel level = o.level;
+        if(level == null) return;
 
-        if(o.level == null) return;
-
-        if(o.prev != null){
+        if(o.prev != null)
             o.prev.next = o.next;
-        }
-        else{
+        else
             level.head = o.next;
-        }
 
-
-        if(o.next != null){
+        if(o.next != null)
             o.next.prev = o.prev;
-        }
-        else{
+        else
             level.tail = o.prev;
-        }
+
+        level.totalQty -= o.qty;
 
         orderBook.remove(o.orderId);
-
     }
-
 
     List<Trade> getTrades(){
         return trades;
     }
-
 }
