@@ -9,8 +9,6 @@ public class SpawnClient {
     static Selector selector;
     static ConcurrentLinkedQueue<Integer> q = new ConcurrentLinkedQueue<>();
 
-    MatchingEngine engine = new MatchingEngine();
-
     public static Runnable spawnerThread = () -> {
 
         Scanner sc = new Scanner(System.in);
@@ -19,19 +17,14 @@ public class SpawnClient {
             try {
                 int id = Integer.parseInt(sc.nextLine());
 
-                if (id < 0) {
-                    System.out.println("Invalid id");
-                    continue;
-                }
+                if (id < 0) continue;
 
                 q.offer(id);
                 selector.wakeup();
 
                 System.out.println("Spawned client " + id);
 
-            } catch (Exception e) {
-                System.out.println("Error: " + e);
-            }
+            } catch (Exception ignored) {}
         }
     };
 
@@ -40,13 +33,15 @@ public class SpawnClient {
         while (true) {
             try {
 
-
+                // spawn clients
                 while (true) {
                     Integer id = q.poll();
                     if (id == null) break;
 
                     Client c = new Client(id);
-                    c.client.register(selector, SelectionKey.OP_WRITE, c);
+
+                    c.client.register(selector,
+                            SelectionKey.OP_READ | SelectionKey.OP_WRITE, c);
                 }
 
                 selector.select();
@@ -64,16 +59,15 @@ public class SpawnClient {
 
                     if (key.isWritable()) {
                         client.sendMessage();
-                        key.interestOps(SelectionKey.OP_READ);
                     }
 
                     if (key.isReadable()) {
                         boolean alive = client.receiveMessage();
+
                         if (!alive) {
                             key.cancel();
                             client.client.close();
                         }
-                        key.interestOps(SelectionKey.OP_WRITE);
                     }
                 }
 

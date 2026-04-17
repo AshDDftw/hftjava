@@ -11,18 +11,14 @@ public class Client {
     int clientId;
     long sequence = 0;
 
-    MockOrderGenerator generator =
-            new MockOrderGenerator();
-
-    StrategyEngine strategy =
-            new StrategyEngine();
+    MockOrderGenerator generator = new MockOrderGenerator();
+    StrategyEngine strategy = new StrategyEngine();
 
     public Client(int id){
 
         this.clientId = id;
 
         try {
-
             client = SocketChannel.open(
                     new InetSocketAddress("localhost",8080));
 
@@ -30,21 +26,24 @@ public class Client {
 
             buffer = ByteBuffer.allocate(256);
 
-        }catch(Exception e){
+        } catch(Exception e){
             throw new RuntimeException(e);
         }
     }
 
-
+    // ===== SEND =====
     public void sendMessage(){
 
         Order o = generator.generate(2);
+//        System.out.println(o.side);
 
         try{
 
             buffer.clear();
 
-            buffer.putInt(0);
+            int length = 4 + 4 + 8 + 8 + 8 + 1 + 8 + 4;
+
+            buffer.putInt(length);
             buffer.putInt(clientId);
             buffer.putLong(sequence);
             buffer.putLong(System.nanoTime());
@@ -56,54 +55,68 @@ public class Client {
 
             buffer.flip();
 
-            client.write(buffer);
+
+            while(buffer.hasRemaining()){
+                client.write(buffer);
+            }
 
             sequence++;
 
-        }catch(IOException e){
+        } catch(IOException e){
             e.printStackTrace();
         }
     }
 
-
+    // ===== RECEIVE =====
     public boolean receiveMessage(){
 
         try{
 
-            buffer.clear();
-
             int r = client.read(buffer);
 
-            if(r <= 0) return false;
+            if(r < 0) return false;
+            if(r == 0) return true;
 
             buffer.flip();
 
-            int type = buffer.getInt();
+            while (true) {
 
-            if(type == 0){
+                if (buffer.remaining() < 4) break;
 
-                long ts = buffer.getLong();
-                long orderId = buffer.getLong();
-                byte side = buffer.get();
-                double price = buffer.getDouble();
-                int qty = buffer.getInt();
+                buffer.mark();
+                int type = buffer.getInt();
 
-                Order update = new Order(
-                        orderId,
-                        side==1?Side.BUY:Side.SELL,
-                        price,
-                        qty
-                );
+                if (type == 0) {
 
-                strategy.onUpdate(update);
+                    if (buffer.remaining() < (8 + 8 + 1 + 8 + 4)) {
+                        buffer.reset();
+                        break;
+                    }
 
-//                return true;
+                    long ts = buffer.getLong();
+                    long orderId = buffer.getLong();
+                    byte side = buffer.get();
+                    double price = buffer.getDouble();
+                    int qty = buffer.getInt();
+
+                    Order update = new Order(
+                            orderId,
+                            side==1?Side.BUY:Side.SELL,
+                            price,
+                            qty
+                    );
+
+                    strategy.onUpdate(update);
+                }
             }
 
-        }catch(Exception e){
-            e.printStackTrace();
+            buffer.compact();
 
+            return true;
+
+        } catch(Exception e){
+            e.printStackTrace();
+            return false;
         }
-        return true;
     }
 }

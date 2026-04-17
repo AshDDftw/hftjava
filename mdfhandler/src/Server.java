@@ -1,23 +1,13 @@
-import java.io.*;
+import java.io.IOException;
 import java.net.InetSocketAddress;
-import java.net.Socket;
-import java.nio.*;
+import java.nio.ByteBuffer;
 import java.nio.channels.*;
 import java.util.*;
 
-import java.nio.ByteBuffer;
-import java.util.ArrayDeque;
-import java.util.Queue;
-
 class ClientObject {
-
     int clientId = -1;
-
     ByteBuffer buffer;
-
-    Queue<ByteBuffer> writeQueue =
-            new ArrayDeque<>();
-
+    Queue<ByteBuffer> writeQueue = new ArrayDeque<>();
     long lastSeq = -1;
 
     ClientObject(ByteBuffer buffer){
@@ -25,24 +15,14 @@ class ClientObject {
     }
 }
 
-class ClientConnection{
+class ClientConnection {
     ClientObject co;
     SocketChannel channel;
 }
 
 public class Server {
 
-    // ===== stats =====
-    static long lostMessages = 0;
-    static long totalMessages = 0;
-    static long totalLatency = 0;
-
-    static long startTime = System.nanoTime();
-    static long lastReport = System.nanoTime();
-
     static MatchingEngine engine = new MatchingEngine();
-
-
     static List<ClientConnection> clients = new ArrayList<>();
 
     public static void main(String args[]) throws IOException {
@@ -71,20 +51,27 @@ public class Server {
                 }
 
                 if (key.isReadable()) {
-                    answerBack(key);
+                    answerBack(selector, key);
                 }
 
                 if (key.isWritable()) {
-                    SocketChannel channel = (SocketChannel) key.channel();
+
+                    SocketChannel ch = (SocketChannel) key.channel();
                     ClientObject co = (ClientObject) key.attachment();
 
-                    ByteBuffer buffer = co.writeQueue.peek();
+                    while (!co.writeQueue.isEmpty()) {
 
-                    channel.write(buffer);
+                        ByteBuffer buf = co.writeQueue.peek();
 
+                        ch.write(buf);
 
-                    if(!buffer.hasRemaining()){
+                        if (buf.hasRemaining()) break;
+
                         co.writeQueue.poll();
+                    }
+
+                    if (co.writeQueue.isEmpty()) {
+                        key.interestOps(SelectionKey.OP_READ);
                     }
                 }
             }
@@ -99,7 +86,7 @@ public class Server {
 
         socket.configureBlocking(false);
 
-        ByteBuffer buffer = ByteBuffer.allocate(256);
+        ByteBuffer buffer = ByteBuffer.allocate(1024);
         ClientObject co = new ClientObject(buffer);
 
         ClientConnection c = new ClientConnection();
@@ -113,98 +100,77 @@ public class Server {
         System.out.println("New connection accepted");
     }
 
-    private static void answerBack(SelectionKey key) throws IOException {
+    private static void answerBack(Selector selector, SelectionKey key) throws IOException {
 
-        SocketChannel clientSocket = (SocketChannel) key.channel();
-        ClientObject object = (ClientObject) key.attachment();
+        SocketChannel ch = (SocketChannel) key.channel();
+        ClientObject co = (ClientObject) key.attachment();
 
-        ByteBuffer buffer = object.buffer;
+        ByteBuffer buffer = co.buffer;
 
-        buffer.clear();
-
-        int r = clientSocket.read(buffer);
+        int r = ch.read(buffer);
 
         if (r == -1) {
             key.cancel();
-            clientSocket.close();
-            System.out.println("Closing ClientConnection " + object.clientId);
+            ch.close();
             return;
         }
 
         buffer.flip();
 
-        // ===== safety: check header =====
-        if (buffer.remaining() < 24) return;
+        while (true) {
 
-        int length = buffer.getInt();
+            if (buffer.remaining() < 4) break;
 
-        if (length < 24 || length > 256) return;
+            buffer.mark();
+            int length = buffer.getInt();
 
-        int clientId = buffer.getInt();
-        long seq = buffer.getLong();
-        long timestamp = buffer.getLong();
+            if (buffer.remaining() < length - 4) {
+                buffer.reset();
+                break;
+            }
 
+            int clientId = buffer.getInt();
+            long seq = buffer.getLong();
+            long timestamp = buffer.getLong();
 
-        // set clientId once
-        if (object.clientId == -1) {
-            object.clientId = clientId;
-            System.out.println("Registered clientId: " + clientId);
+//            System.out.println(clientId + " " + seq + " " + timestamp);
+
+            if (co.clientId == -1)
+                co.clientId = clientId;
+
+            long orderId = buffer.getLong();
+            byte sideByte = buffer.get();
+
+            Side side = (sideByte == 1) ? Side.BUY : Side.SELL;
+
+            double price = buffer.getDouble();
+            int qty = buffer.getInt();
+
+            Order o = new Order(orderId, side, price, qty);
+
+            Order broadcastOrder = engine.process(o);
+
+            // ===== broadcast =====
+            ByteBuffer msg = ByteBuffer.allocate(64);
+
+            msg.putInt(0);
+            msg.putLong(System.nanoTime());
+            msg.putLong(broadcastOrder.orderId);
+            msg.put(broadcastOrder.side == Side.BUY ? (byte)1 : (byte)0);
+            msg.putDouble(broadcastOrder.price);
+            msg.putInt(broadcastOrder.qty);
+
+            msg.flip();
+
+            for (ClientConnection c : clients) {
+                c.co.writeQueue.add(msg.duplicate());
+
+                SelectionKey k = c.channel.keyFor(selector);
+                if (k != null)
+                    k.interestOps(k.interestOps() | SelectionKey.OP_WRITE);
+            }
         }
 
-        long orderId = buffer.getLong();
-        byte sideByte = buffer.get();
-
-        Side side = (sideByte == 1) ? Side.BUY : Side.SELL;
-
-        double price = buffer.getDouble();
-        int qty = buffer.getInt();
-
-        Order o = new Order(orderId, side, price, qty);
-
-        Order broadcastOrder = engine.process(o);
-
-        ByteBuffer broadcastBuffer = ByteBuffer.allocate(64);
-
-        broadcastBuffer.putInt(0);
-        broadcastBuffer.putLong(System.nanoTime());
-
-        broadcastBuffer.putLong(broadcastOrder.orderId);
-        broadcastBuffer.put(
-                broadcastOrder.side==Side.BUY?(byte)1:(byte)0
-        );
-
-        broadcastBuffer.putDouble(broadcastOrder.price);
-        broadcastBuffer.putInt(broadcastOrder.qty);
-
-        broadcastBuffer.flip();
-
-        for(ClientConnection c : clients){
-
-            c.co.writeQueue.add(broadcastBuffer.duplicate());
-
-            SelectionKey k = c.channel.keyFor(SpawnClient.selector);
-            k.interestOps(k.interestOps() | SelectionKey.OP_WRITE);
-        }
-        System.out.println(
-                "ClientConnection " + clientId +
-                        " orderId=" + orderId +
-                        " side=" + side +
-                        " price=" + price +
-                        " qty=" + qty
-        );
-
-
-
-        // ===== reply =====
-        buffer.clear();
-
-        String reply = "replying to ClientConnection " + object.clientId + "\n";
-
-        buffer.put(reply.getBytes());
-        buffer.flip();
-
-        clientSocket.write(buffer);
-
-
+        buffer.compact();
     }
 }

@@ -20,6 +20,8 @@ public class MatchingEngine {
 
     void matchBuy(Order o){
 
+        System.out.println("BUYING");
+
         while(o.qty > 0 && !book.asks.isEmpty()){
 
             Map.Entry<Double, PriceLevel> best =
@@ -52,6 +54,8 @@ public class MatchingEngine {
     }
 
     void matchSell(Order o){
+
+        System.out.println("SELLING");
 
         while(o.qty > 0 && !book.bids.isEmpty()){
 
